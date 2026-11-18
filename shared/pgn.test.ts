@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePgn, guessColor, positionKey } from "./pgn.ts";
+import { parsePgn, guessColor, positionKey, collectPositions, samplePositions } from "./pgn.ts";
 
 const SICILIAN = `[Event "Najdorf repertoire"]
 [Site "?"]
@@ -82,4 +82,32 @@ test("variation comments, nested variations and move numbers glued to moves", ()
 test("errors on empty input", () => {
   assert.ok(parsePgn("   ").errors.length > 0);
   assert.ok(parsePgn("[Event \"x\"]\n\n*").errors.length + parsePgn("[Event \"x\"]\n\n*").warnings.length > 0);
+});
+
+test("collects unique positions for the chosen side, merging transpositions", () => {
+  const r = parsePgn(`1. d4 Nf6 2. c4 e6 3. Nf3 d5 *
+1. Nf3 Nf6 2. c4 e6 3. d4 Be7 *`);
+  const black = collectPositions(r, "black");
+  assert.ok(black.every((p) => p.turn === "b"));
+  // Same position after 3.Nf3 / 3.d4 -> one entry with both repertoire replies
+  const merged = black.find((p) => p.moves.length === 2)!;
+  assert.deepEqual(merged.moves.map((m) => m.san).sort(), ["Be7", "d5"]);
+  assert.equal(new Set(black.map((p) => p.key)).size, black.length);
+  const white = collectPositions(r, "white");
+  assert.ok(white.every((p) => p.turn === "w"));
+  assert.equal(white[0].fen.split(" ")[0], "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
+  // root position has two white choices
+  assert.deepEqual(white[0].moves.map((m) => m.san), ["d4", "Nf3"]);
+  assert.equal(collectPositions(r, "both").length, white.length + black.length);
+});
+
+test("sampling returns distinct positions and varies between sessions", () => {
+  const r = parsePgn(SICILIAN);
+  const all = collectPositions(r, "both");
+  const a = samplePositions(all, 10);
+  assert.equal(a.length, 10);
+  assert.equal(new Set(a.map((p) => p.key)).size, 10);
+  const orders = new Set(Array.from({ length: 20 }, () => samplePositions(all, 10).map((p) => p.key).join()));
+  assert.ok(orders.size > 1);
+  assert.equal(samplePositions(all.slice(0, 3), 10).length, 3);
 });

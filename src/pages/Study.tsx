@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, type LineProgress, type RepColor, type StudyFull } from "../lib/api";
-import { parsePgn, type Line } from "../../shared/pgn";
+import { collectPositions, parsePgn, type Line } from "../../shared/pgn";
 import { PageHeader } from "../components/Layout";
 import { MiniBoard } from "../components/Board";
 import { DeleteStudyDialog, StudyDetailsModal } from "../components/StudyModals";
@@ -94,6 +94,8 @@ export default function StudyPage() {
   const remainingCount = lines.filter((l) => !(study.lineProgress[l.key]?.completions ?? 0)).length;
   const scopeCount = scope === "all" ? lines.length : scope === "remaining" ? remainingCount : mistakesCount;
   const groupByTitle = new Set(lines.map((l) => l.title)).size > 1;
+
+  const positionCount = collectPositions(parsed, side).length;
 
   const trainUrl = (extra: Record<string, string> = {}) => {
     const params = new URLSearchParams({ color: side, order: shuffle ? "random" : "tree", mode: scope, ...extra });
@@ -232,6 +234,30 @@ export default function StudyPage() {
             {scope === "remaining" && remainingCount === 0 && (
               <p className="mt-3 text-sm text-mist-400">You've completed every line. Choose “All” to repeat completed lines.</p>
             )}
+          </Card>
+
+          <Card className="flex flex-col gap-4 border-gold/20 bg-gradient-to-r from-gold-soft/40 to-ink-850 p-5 sm:flex-row sm:items-center sm:p-6">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gold/15 text-gold">
+              <Icon name="shuffle" className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-mist-100">Random Position Training</h2>
+              <p className="mt-0.5 text-sm text-mist-300">
+                {positionCount === 0
+                  ? `No positions with ${side === "black" ? "Black" : "White"} to move in this study. Switch “Play as” above.`
+                  : `Test yourself on ${Math.min(10, positionCount)} random positions from this study — no line shown, just find your move. ${positionCount} positions available.`}
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="lg"
+              icon="target"
+              disabled={positionCount === 0}
+              onClick={() => nav(`/studies/${study.id}/positions?color=${side}`)}
+              className="shrink-0 border-gold/30 hover:border-gold/60"
+            >
+              Random Position Training
+            </Button>
           </Card>
 
           <div>

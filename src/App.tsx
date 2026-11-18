@@ -8,6 +8,7 @@ import CreateStudy from "./pages/CreateStudy";
 import EditStudy from "./pages/EditStudy";
 import StudyPage from "./pages/Study";
 import TrainPage from "./pages/Train";
+import PositionTraining from "./pages/PositionTraining";
 import Profile from "./pages/Profile";
 import NotFound from "./pages/NotFound";
 
@@ -25,6 +26,7 @@ export default function App() {
         <Route path="/profile" element={<Profile />} />
       </Route>
       <Route path="/studies/:id/train" element={<RequireAuth><TrainPage /></RequireAuth>} />
+      <Route path="/studies/:id/positions" element={<RequireAuth><PositionTraining /></RequireAuth>} />
       <Route path="/home" element={<Navigate to="/dashboard" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

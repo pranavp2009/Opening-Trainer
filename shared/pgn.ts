@@ -715,6 +715,59 @@ export function summarize(res: ParseResult) {
   };
 }
 
+export interface QuizMove {
+  san: string;
+  from: string;
+  to: string;
+  promotion?: string;
+}
+
+export interface QuizPosition {
+  key: string; // position key (FEN without clocks) — unique per position
+  fen: string;
+  turn: "w" | "b";
+  moveNumber: number;
+  /** Repertoire move(s) from this position; the first is the main choice. */
+  moves: QuizMove[];
+}
+
+/**
+ * Every distinct position in the study where the given side is to move,
+ * with the repertoire's move(s) from it. Transpositions are merged, so a
+ * position reached by different move orders appears only once.
+ */
+export function collectPositions(res: ParseResult, color: "white" | "black" | "both"): QuizPosition[] {
+  const byKey = new Map<string, QuizPosition>();
+  const add = (fen: string, child: TreeNode) => {
+    if (color !== "both" && child.color !== color[0]) return;
+    const key = positionKey(fen);
+    let p = byKey.get(key);
+    if (!p) {
+      p = { key, fen, turn: child.color, moveNumber: child.moveNumber, moves: [] };
+      byKey.set(key, p);
+    }
+    if (!p.moves.some((m) => m.san === child.san)) p.moves.push({ san: child.san, from: child.from, to: child.to, promotion: child.promotion });
+  };
+  const walk = (fen: string, children: TreeNode[]) => {
+    for (const c of children) {
+      add(fen, c);
+      walk(c.fenAfter, c.children);
+    }
+  };
+  res.roots.forEach((r) => walk(r.fen, r.children));
+  return [...byKey.values()];
+}
+
+/** Pick up to `count` distinct positions at random (Fisher–Yates on a copy). */
+export function samplePositions(positions: QuizPosition[], count: number, rand: () => number = Math.random): QuizPosition[] {
+  const a = [...positions];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a.slice(0, count);
+}
+
 /** Guess which side the repertoire is for, from how the tree branches. */
 export function guessColor(res: ParseResult): "white" | "black" | "both" {
   // In a White repertoire Black's moves branch (many replies), White's don't.
