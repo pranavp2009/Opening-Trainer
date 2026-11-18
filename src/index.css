@@ -1,0 +1,23 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+html, body { background: #0b0f17; }
+body {
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  background-image:
+    radial-gradient(1200px 600px at 85% -10%, rgba(63,182,122,0.07), transparent 60%),
+    radial-gradient(900px 500px at -10% 10%, rgba(80,110,180,0.08), transparent 60%);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+::selection { background: rgba(63,182,122,.35); }
+* { scrollbar-width: thin; scrollbar-color: #2c3852 transparent; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.board-wrap { touch-action: none; }
+
+/* Grid/flex children must be allowed to shrink below their content width
+   (long move notation, tables), otherwise narrow screens scroll sideways. */
+.grid > * { min-width: 0; }
