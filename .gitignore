@@ -2,3 +2,5 @@ node_modules
 dist
 data
 *.log
+.venv
+__pycache__

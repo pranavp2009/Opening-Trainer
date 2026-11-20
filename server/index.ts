@@ -572,6 +572,63 @@ app.get(
   })
 );
 
+// ------------------------------------------------------- study insights
+// The Python service (insights/) does the game search and analysis. It only
+// listens on localhost and requires a shared key; ownership of the study is
+// checked here before anything is forwarded.
+
+const INSIGHTS_URL = process.env.INSIGHTS_URL ?? `http://127.0.0.1:${process.env.INSIGHTS_PORT ?? 8001}`;
+const INSIGHTS_ACTIONS = new Set(["overview", "position", "external", "engine", "plans", "games", "game", "search", "job", "live"]);
+const insightsKeyFile = path.join(process.env.DATA_DIR ?? path.resolve(process.cwd(), "data"), "insights.key");
+
+function insightsKey(): string {
+  if (process.env.INSIGHTS_KEY) return process.env.INSIGHTS_KEY;
+  if (!fs.existsSync(insightsKeyFile)) {
+    fs.mkdirSync(path.dirname(insightsKeyFile), { recursive: true });
+    fs.writeFileSync(insightsKeyFile, crypto.randomBytes(32).toString("hex"));
+  }
+  return fs.readFileSync(insightsKeyFile, "utf8").trim();
+}
+
+if (process.env.INSIGHTS_AUTOSTART === "1") {
+  insightsKey(); // make sure both processes share the same key file
+  const { spawn } = await import("node:child_process");
+  const child = spawn(process.execPath, [path.resolve(process.cwd(), "scripts", "insights.mjs"), "run"], { stdio: "inherit", env: process.env });
+  const stop = () => child.kill();
+  process.on("exit", stop);
+  process.on("SIGINT", () => process.exit(0));
+  process.on("SIGTERM", () => process.exit(0));
+}
+
+app.post(
+  "/api/studies/:id/insights/:action",
+  h(async (req, res) => {
+    const action = String(req.params.action);
+    if (!INSIGHTS_ACTIONS.has(action)) throw new HttpError(404, "Not found.");
+    const s = getOwnedStudy(req);
+    const allowed = ["sources", "fen", "line", "statuses", "page", "page_size", "game_id", "masters", "broadcasts", "chesscom", "lichess", "months", "lichessMax", "mastersGames", "broadcastRounds", "job_id", "enable"];
+    const body: Record<string, unknown> = { user_id: s.user_id, study_id: s.id, pgn: s.pgn };
+    for (const k of allowed) if (req.body?.[k] !== undefined) body[k] = req.body[k];
+    let r: globalThis.Response;
+    try {
+      r = await fetch(`${INSIGHTS_URL}/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Insights-Key": insightsKey() },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(action === "search" ? 15000 : 90000),
+      });
+    } catch {
+      throw new HttpError(503, "The Study Insights service isn't running. Start it with “npm run dev” (or “npm run dev:insights”).");
+    }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const detail = (data as { detail?: unknown }).detail;
+      throw new HttpError(r.status === 403 ? 503 : r.status, typeof detail === "string" ? detail : r.status === 403 ? "Study Insights is misconfigured (key mismatch)." : "Study Insights request failed.");
+    }
+    res.json(data);
+  })
+);
+
 app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found.")));
 
 // ------------------------------------------------------------ static (prod)

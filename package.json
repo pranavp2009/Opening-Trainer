@@ -4,13 +4,16 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n api,web -c cyan,green \"npm:dev:api\" \"npm:dev:web\"",
+    "dev": "concurrently -k -n api,web,insights -c cyan,green,magenta \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:insights\"",
     "dev:api": "tsx watch server/index.ts",
     "dev:web": "vite",
     "build": "tsc --noEmit && vite build",
-    "start": "cross-env NODE_ENV=production tsx server/index.ts",
+    "start": "cross-env NODE_ENV=production INSIGHTS_AUTOSTART=1 tsx server/index.ts",
     "test": "tsx --test shared/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dev:insights": "node scripts/insights.mjs run",
+    "setup:insights": "node scripts/insights.mjs setup",
+    "test:insights": "node scripts/insights.mjs test"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

@@ -178,6 +178,7 @@ export default function Dashboard() {
                   onEditPgn={() => nav(`/studies/${s.id}/edit`)}
                   onTrain={() => nav(`/studies/${s.id}/train`)}
                   onPositions={() => nav(`/studies/${s.id}/positions`)}
+                  onInsights={() => nav(`/studies/${s.id}/insights`)}
                   onOpen={() => nav(`/studies/${s.id}`)}
                 />
               ))}
@@ -244,6 +245,7 @@ function StudyCard({
   onDuplicate,
   onEditPgn,
   onPositions,
+  onInsights,
 }: {
   s: StudySummary;
   onOpen: () => void;
@@ -253,6 +255,7 @@ function StudyCard({
   onDuplicate: () => void;
   onEditPgn: () => void;
   onPositions: () => void;
+  onInsights: () => void;
 }) {
   const p = s.progress;
   return (
@@ -279,6 +282,7 @@ function StudyCard({
               { label: "Open", icon: "book", onClick: onOpen },
               { label: "Start training", icon: "play", onClick: onTrain },
               { label: "Random positions", icon: "target", onClick: onPositions },
+              { label: "Study Insights", icon: "search", onClick: onInsights },
               { label: "Rename & details", icon: "edit", onClick: onRename },
               { label: "Edit PGN", icon: "file", onClick: onEditPgn },
               { label: "Duplicate", icon: "copy", onClick: onDuplicate },

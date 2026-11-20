@@ -260,6 +260,21 @@ export default function StudyPage() {
             </Button>
           </Card>
 
+          <Card className="flex flex-col gap-4 border-sky-400/20 bg-gradient-to-r from-sky-900/25 to-ink-850 p-5 sm:flex-row sm:items-center sm:p-6">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-400/10 text-sky-300">
+              <Icon name="search" className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-mist-100">Study Insights</h2>
+              <p className="mt-0.5 text-sm text-mist-300">
+                See how real players handle your lines: games from tournament databases, broadcasts, Chess.com and Lichess, move statistics, typical plans and engine analysis.
+              </p>
+            </div>
+            <Button variant="secondary" size="lg" icon="search" onClick={() => nav(`/studies/${study.id}/insights`)} className="shrink-0 border-sky-400/30 hover:border-sky-400/60">
+              Open Study Insights
+            </Button>
+          </Card>
+
           <div>
             <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="font-display text-xl text-mist-100">Lines</h2>

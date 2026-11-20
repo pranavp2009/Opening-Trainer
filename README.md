@@ -4,12 +4,15 @@ Import your opening repertoire as PGN, save it as a study, and drill it move by 
 
 ## Run it
 
-Requires **Node.js 22.13+** (it uses Node's built-in SQLite). Developed on Node 24.
+Requires **Node.js 22.13+** (it uses Node's built-in SQLite) and **Python 3.10+** for Study Insights. Developed on Node 24 and Python 3.12.
 
 ```bash
 npm install
-npm run dev        # API on :3001 + web app on http://localhost:5173
+npm run setup:insights   # one time: creates .venv and installs FastAPI, httpx, python-chess
+npm run dev              # API on :3001, web app on http://localhost:5173, insights service on 127.0.0.1:8001
 ```
+
+After changing Python code under `insights/`, restart `npm run dev`.
 
 Production (one server serves the site and the API):
 
@@ -25,11 +28,15 @@ Environment variables (all optional):
 | `PORT`          | `3001`         | HTTP port                                                       |
 | `DATA_DIR`      | `./data`       | Where the SQLite database `opening-trainer.db` is stored          |
 | `COOKIE_SECURE` | on in prod     | Set to `false` if you serve production over plain HTTP (no TLS) |
+| `LICHESS_TOKEN` | —              | Optional Lichess API token. Turns on statistics from Lichess online games, split by rating (that explorer requires authentication) |
+| `STOCKFISH_PATH`| —              | Optional path to a local Stockfish binary. Without it, engine lines come from Lichess cloud evaluations |
+| `INSIGHTS_PORT` | `8001`         | Port of the internal insights service (it listens on 127.0.0.1 only) |
 
 Back up your data by copying `data/opening-trainer.db`.
 
 ```bash
-npm test           # PGN parser tests
+npm test               # PGN parser tests
+npm run test:insights  # Python insights tests (offline)
 npm run typecheck
 ```
 
@@ -55,6 +62,33 @@ npm run typecheck
 - **Training options.** You can play as White, Black or both sides. You can train all lines, only lines you haven't completed, only lines where you made mistakes, or a single line. Lines can be shuffled.
 - **Progress.** Saved automatically after every line, and also when you skip a line or leave mid-line. It's tracked per line (attempts, completions, perfect runs, mistakes, moves) and per study (completion %, last session). The profile page has overall stats, accuracy, a 30-day activity chart and recent sessions.
 
+## Study Insights
+
+Every study has a **Study Insights** page that shows how real players handle its positions.
+
+- **Search for games.** A search runs in the background and respects each site's rate limits. Sources:
+  - **Lichess Masters**: over-the-board tournament games. Up to 150 top games are downloaded, spread across the study's positions.
+  - **Lichess broadcasts**: recent and ongoing rounds of official tournaments, including FIDE events.
+  - **Chess.com** and **Lichess**: the public games of players you name. Neither site offers search by position across its whole database.
+
+  Only games that reach a study position at least 3 plies deep are kept. Games are matched by position (Zobrist hash), so transpositions count. The same game arriving from two sources is stored once.
+- **Statistics** for any position you reach on the board. They're built only from completed games that actually reached that position; live games are shown separately.
+  - Move frequencies, results and score, average Elo, and a rating-range breakdown.
+  - Common move sequences, and where games leave your study.
+  - Lichess Masters aggregate statistics for the whole database.
+  - "Most played", "most successful" (at least 5 games per move) and "engine's choice" are always shown separately.
+- **Plans** are derived from what players did in the next 12 moves: pawn breaks, piece placement, castling, pawn structures, outposts and tactical patterns. Each one gives the number of games it's based on. They need at least 8 games.
+- **Engine** analysis comes from Lichess cloud evaluations, or local Stockfish if `STOCKFISH_PATH` is set.
+- **Games** can be opened and replayed. Each game shows its source, status (live, completed or archived), players, ratings, event and date, and the move where it left your study.
+- **Live** monitoring polls ongoing Lichess broadcasts every 60 seconds while the page is open, adds games that reach your study, and shows a last-updated time.
+
+Limitations:
+- No source is searched in full, and the page lists exactly what was searched.
+- There's no public FIDE game database, so FIDE events are covered through Lichess broadcasts.
+- Lichess's online-games explorer needs `LICHESS_TOKEN`.
+
+The Python service (`insights/`) stores data in `data/insights.db`: games, a per-position index, user links and an HTTP cache. It only accepts requests from the Node server, which checks that the user owns the study and authenticates with a shared key in `data/insights.key`.
+
 ## Structure
 
 ```
@@ -63,6 +97,9 @@ server/index.ts      Express API: auth, studies, progress, sessions, stats (+ se
 server/db.ts         SQLite schema
 src/pages/           Landing, Auth, Dashboard, CreateStudy, EditStudy, Study, Train, Profile
 src/components/      Board (react-chessboard wrapper), PGN importer/preview, UI kit
+src/pages/Insights.tsx + src/components/insights/   Study Insights UI
+insights/            Python service: python-chess processing, source fetchers, indexer, analysis, live poller
+scripts/insights.mjs Set up / run / test the Python service
 ```
 
-Stack: React 18 + TypeScript + Vite, Tailwind CSS, chess.js, react-chessboard, Express, SQLite (`node:sqlite`).
+Stack: React 18 + TypeScript + Vite, Tailwind CSS, chess.js, react-chessboard, Express, SQLite (`node:sqlite`); Python with FastAPI, httpx and python-chess for Study Insights.
