@@ -77,6 +77,18 @@ export default function PositionTraining() {
   const pos = items?.[idx] ?? null;
   const done = !!items && answers.length === items.length && idx >= items.length;
 
+  // Save each finished session once (shown on the study page and profile).
+  const savedFor = useRef<QuizPosition[] | null>(null);
+  const [saveErr, setSaveErr] = useState("");
+  useEffect(() => {
+    if (!done || !study || !items || savedFor.current === items) return;
+    savedFor.current = items;
+    setSaveErr("");
+    api
+      .post(`/api/studies/${study.id}/quiz`, { correct: answers.filter((a) => a.correct).length, total: answers.length, color })
+      .catch((e) => setSaveErr((e as Error).message));
+  }, [done, study, items, answers, color]);
+
   const goNext = useCallback(() => {
     window.clearTimeout(advanceTimer.current);
     setIdx((i) => i + 1);
@@ -93,10 +105,9 @@ export default function PositionTraining() {
     (from: string, to: string, promo?: string) => {
       if (!pos || phase === "correct" || (phase === "wrong" && !retrying)) return false;
       const chess = new Chess(pos.fen);
-      const target = pos.moves.find((m) => m.from === from && m.to === to);
       let mv;
       try {
-        mv = chess.move({ from, to, promotion: target?.promotion ?? promo });
+        mv = chess.move({ from, to, promotion: promo }); // the piece the player chose
       } catch {
         return false; // illegal move: snap back, no penalty
       }
@@ -220,6 +231,7 @@ export default function PositionTraining() {
             <ResultStat label="Correct" value={correct} tone="good" />
             <ResultStat label="Incorrect" value={total - correct} tone={total - correct ? "bad" : undefined} />
           </div>
+          {saveErr && <p className="mt-4 text-sm text-bad">This result couldn't be saved: {saveErr}</p>}
           {total < SESSION_SIZE && (
             <p className="mt-4 text-sm text-mist-400">
               This study has {plural(pool.length, "position")} for {sideName(color)}, so the session had {total} instead of {SESSION_SIZE}.

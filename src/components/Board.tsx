@@ -38,7 +38,12 @@ export function Board({ fen, orientation = "white", onMove, interactive = true, 
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
-  useEffect(() => setSelected(null), [fen]);
+  // Pawn reaching the last rank: ask which piece (queen, rook, bishop, knight).
+  const [promo, setPromo] = useState<{ from: string; to: string; color: "w" | "b" } | null>(null);
+  useEffect(() => {
+    setSelected(null);
+    setPromo(null);
+  }, [fen]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -85,11 +90,23 @@ export function Board({ fen, orientation = "white", onMove, interactive = true, 
   const attempt = (from: string, to: string) => {
     if (!onMove || !interactive) return false;
     const piece = chess.get(from as Square);
-    let promotion: string | undefined;
-    if (piece?.type === "p" && ((piece.color === "w" && to[1] === "8") || (piece.color === "b" && to[1] === "1"))) promotion = "q";
-    const ok = onMove(from, to, promotion);
+    const isPromotion = piece?.type === "p" && ((piece.color === "w" && to[1] === "8") || (piece.color === "b" && to[1] === "1"));
+    if (isPromotion) {
+      const legal = chess.moves({ square: from as Square, verbose: true }).some((m) => m.to === to);
+      setSelected(null);
+      if (legal) setPromo({ from, to, color: piece!.color });
+      return false; // wait for the piece choice
+    }
+    const ok = onMove(from, to);
     setSelected(null);
     return ok;
+  };
+
+  const choosePromotion = (p: "q" | "r" | "b" | "n") => {
+    if (!promo || !onMove) return;
+    const { from, to } = promo;
+    setPromo(null);
+    onMove(from, to, p);
   };
 
   const onSquareClick = (square: string) => {
@@ -108,7 +125,7 @@ export function Board({ fen, orientation = "white", onMove, interactive = true, 
   };
 
   return (
-    <div ref={wrapRef} className={"board-wrap w-full " + (className ?? "")}>
+    <div ref={wrapRef} className={"board-wrap relative w-full " + (className ?? "")}>
       {width > 0 && (
         <Chessboard
           id={id}
@@ -122,7 +139,7 @@ export function Board({ fen, orientation = "white", onMove, interactive = true, 
           onPieceDragEnd={() => {}}
           onPieceDrop={(from, to) => attempt(from, to)}
           onSquareClick={onSquareClick}
-          autoPromoteToQueen
+          onPromotionCheck={() => false}
           showBoardNotation={showCoordinates}
           customSquareStyles={styles as any}
           customArrows={(arrows ?? []) as any}
@@ -134,6 +151,30 @@ export function Board({ fen, orientation = "white", onMove, interactive = true, 
           customDropSquareStyle={{ boxShadow: "inset 0 0 0 4px rgba(63,182,122,.75)" }}
           customNotationStyle={{ fontSize: "11px", fontWeight: "600" }}
         />
+      )}
+      {promo && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center rounded-md bg-black/50 backdrop-blur-[1px]" role="dialog" aria-label="Choose a promotion piece">
+          <div className="rounded-xl border border-white/10 bg-ink-850 p-3 shadow-2xl">
+            <p className="mb-2 text-center text-xs text-mist-300">Promote to</p>
+            <div className="flex gap-2">
+              {(["q", "r", "b", "n"] as const).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => choosePromotion(p)}
+                  aria-label={{ q: "Queen", r: "Rook", b: "Bishop", n: "Knight" }[p]}
+                  title={{ q: "Queen", r: "Rook", b: "Bishop", n: "Knight" }[p]}
+                  className="flex h-14 w-14 items-center justify-center rounded-lg text-4xl leading-none transition hover:bg-white/10"
+                  style={{ background: theme.light, color: promo.color === "w" ? "#fff" : "#111", textShadow: promo.color === "w" ? "0 0 2px #000, 0 0 1px #000" : "none" }}
+                >
+                  {(promo.color === "w" ? { q: "♕", r: "♖", b: "♗", n: "♘" } : { q: "♛", r: "♜", b: "♝", n: "♞" })[p]}
+                </button>
+              ))}
+            </div>
+            <button onClick={() => setPromo(null)} className="mt-2 w-full text-center text-xs text-mist-400 hover:text-mist-100">
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

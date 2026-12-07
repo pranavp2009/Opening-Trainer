@@ -72,4 +72,29 @@ CREATE TABLE IF NOT EXISTS training_sessions (
 CREATE INDEX IF NOT EXISTS idx_tsessions_user ON training_sessions(user_id, started_at);
 `);
 
+db.exec(`
+CREATE TABLE IF NOT EXISTS quiz_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  study_id INTEGER NOT NULL REFERENCES studies(id) ON DELETE CASCADE,
+  color TEXT NOT NULL DEFAULT 'white',
+  correct INTEGER NOT NULL,
+  total INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_quiz_study ON quiz_sessions(study_id);
+
+-- Study Insights data to delete in the Python service (retried until it succeeds).
+CREATE TABLE IF NOT EXISTS insights_purge_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  study_id INTEGER,
+  queued_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+
+// Migration: recovery codes for password resets (added after the first release).
+const userCols = (db.prepare(`PRAGMA table_info(users)`).all() as { name: string }[]).map((c) => c.name);
+if (!userCols.includes("recovery_hash")) db.exec(`ALTER TABLE users ADD COLUMN recovery_hash TEXT`);
+
 db.exec(`DELETE FROM sessions WHERE expires_at < datetime('now')`);

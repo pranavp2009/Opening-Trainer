@@ -52,6 +52,15 @@ export default function StudyPage() {
   const [scope, setScope] = useState<Scope>("all");
   const [shuffle, setShuffle] = useState<boolean>(() => getPref("shuffle", false));
 
+  const [folders, setFolders] = useState<string[]>([]);
+  useEffect(() => {
+    if (!detailsOpen) return;
+    api
+      .get<{ studies: { folder: string }[] }>("/api/studies")
+      .then((r) => setFolders([...new Set(r.studies.map((x) => x.folder).filter(Boolean))].sort()))
+      .catch(() => {});
+  }, [detailsOpen]);
+
   const load = () =>
     api
       .get<{ study: StudyFull }>(`/api/studies/${id}`)
@@ -247,6 +256,12 @@ export default function StudyPage() {
                   ? `No positions with ${side === "black" ? "Black" : "White"} to move in this study. Switch “Play as” above.`
                   : `Test yourself on ${Math.min(10, positionCount)} random positions from this study — no line shown, just find your move. ${positionCount} positions available.`}
               </p>
+              {study.quiz.sessions > 0 && study.quiz.last && (
+                <p className="mt-1 text-xs text-mist-400">
+                  Last score {study.quiz.last.correct}/{study.quiz.last.total}
+                  {study.quiz.best ? ` · best ${study.quiz.best.correct}/${study.quiz.best.total}` : ""} · {plural(study.quiz.sessions, "session")}, {study.quiz.accuracy}% overall
+                </p>
+              )}
             </div>
             <Button
               variant="secondary"
@@ -381,7 +396,7 @@ export default function StudyPage() {
       <StudyDetailsModal
         open={detailsOpen}
         study={study}
-        folders={[]}
+        folders={folders}
         onClose={() => setDetailsOpen(false)}
         onSaved={(u) => {
           setStudy((s) => (s ? { ...s, ...u } : s));

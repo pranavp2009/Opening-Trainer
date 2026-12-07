@@ -2,7 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { RedirectIfAuthed, RequireAuth } from "./lib/auth";
 import { AppLayout } from "./components/Layout";
 import Landing from "./pages/Landing";
-import { LoginPage, SignupPage } from "./pages/Auth";
+import { ForgotPasswordPage, LoginPage, SignupPage } from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
 import CreateStudy from "./pages/CreateStudy";
 import EditStudy from "./pages/EditStudy";
@@ -19,6 +19,7 @@ export default function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<RedirectIfAuthed><LoginPage /></RedirectIfAuthed>} />
       <Route path="/signup" element={<RedirectIfAuthed><SignupPage /></RedirectIfAuthed>} />
+      <Route path="/forgot-password" element={<RedirectIfAuthed><ForgotPasswordPage /></RedirectIfAuthed>} />
       <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/studies/new" element={<CreateStudy />} />

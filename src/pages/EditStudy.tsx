@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api, type StudyFull } from "../lib/api";
 import { parsePgn } from "../../shared/pgn";
 import { PageHeader } from "../components/Layout";
-import { PgnInput, PgnPreview, usePgnParse } from "../components/PgnImporter";
+import { PgnInput, PgnPreview, readFileText, usePgnParse } from "../components/PgnImporter";
 import { Alert, Button, Card, Field, FullPageSpinner, Icon, Input, useToast } from "../components/ui";
 import { plural } from "../lib/util";
 
@@ -63,7 +63,7 @@ export default function EditStudy() {
 
   const appendFiles = async (files: FileList | null) => {
     if (!files?.length) return;
-    const texts = await Promise.all(Array.from(files).map((f) => f.text()));
+    const texts = await Promise.all(Array.from(files).map(readFileText));
     setPgn((p) => `${p.trim()}\n\n${texts.map((t) => t.trim()).join("\n\n")}\n`);
     toast(`Appended ${plural(files.length, "file")}`, "info");
   };

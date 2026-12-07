@@ -2,6 +2,7 @@ import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { Icon, Logo, Menu } from "./ui";
 import { cx } from "../lib/util";
+import { RecoveryCodeDialog } from "./RecoveryCode";
 
 export function TopBar() {
   const { user, logout } = useAuth();
@@ -75,6 +76,7 @@ export function AppLayout() {
       <main className="mx-auto max-w-6xl px-4 pb-24 pt-8 sm:px-6">
         <Outlet />
       </main>
+      <RecoveryCodeDialog />
     </div>
   );
 }

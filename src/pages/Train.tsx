@@ -239,8 +239,7 @@ export default function TrainPage() {
       const chess = new Chess(currentFen);
       let mv;
       try {
-        const promotion = expected.from === from && expected.to === to && expected.promotion ? expected.promotion : promo;
-        mv = chess.move({ from, to, promotion });
+        mv = chess.move({ from, to, promotion: promo }); // the piece the player chose
       } catch {
         return false; // illegal: just snap back
       }
@@ -330,6 +329,8 @@ export default function TrainPage() {
           <p className="mt-2 text-mist-300">
             {mode === "mistakes"
               ? "You have no lines with recent mistakes. 🎉"
+              : mode === "line" && lineParam && !parsed?.lines.some((l) => l.key === lineParam)
+              ? "This line is no longer in the study — the PGN may have been edited since the link was made."
               : mode === "remaining"
               ? "You've completed every line in this study. Train all lines to repeat them."
               : `None of these lines contain moves for ${trainColor}. Try training as the other side.`}

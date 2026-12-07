@@ -82,6 +82,15 @@ export interface StudySummary {
   updatedAt: string;
   lastTrainedAt: string | null;
   progress: ProgressSummary;
+  quiz: QuizSummary;
+}
+
+export interface QuizSummary {
+  sessions: number;
+  accuracy: number | null;
+  best: { correct: number; total: number } | null;
+  last: { correct: number; total: number } | null;
+  lastAt: string | null;
 }
 
 export interface StudyFull extends StudySummary {

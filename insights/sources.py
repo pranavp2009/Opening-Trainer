@@ -140,8 +140,14 @@ def broadcast_round_games(rnd: dict) -> Iterator[RawGame]:
             if line.startswith("[GameURL "):
                 url = line.split('"')[1]
         sid = url or f"{rnd['id']}:{i}"
-        is_live = rnd.get("ongoing") and '[Result "*"]' in g
-        yield RawGame(g, "broadcast", sid, url, "live" if is_live else "completed")
+        no_result = '[Result "*"]' in g
+        if rnd.get("ongoing") and no_result:
+            status = "live"
+        elif no_result:
+            status = "unfinished"  # the round is over but the game never got a result
+        else:
+            status = "completed"
+        yield RawGame(g, "broadcast", sid, url, status)
 
 
 # --------------------------------------------------------------- Chess.com

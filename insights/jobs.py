@@ -10,11 +10,16 @@ from dataclasses import dataclass, field
 
 from . import db
 from .chesscore import Study, parse_game
-from .http import FetchError
+from .http import FetchError, cleanup_cache
 from .indexer import existing_source_ids, game_reaches, link_user, store_game
 from .sources import RawGame, broadcast_round_games, broadcast_rounds, chesscom_games, lichess_user_games, masters_games
 
 LIVE_POLL_SECONDS = 60
+JOB_RETENTION_SECONDS = 3600  # finished jobs are forgotten after an hour
+
+
+class JobCancelled(Exception):
+    pass
 WATCH_TTL_SECONDS = 15 * 60  # the page renews the watch while it's open
 
 
@@ -23,7 +28,8 @@ class Job:
     id: str
     user_id: int
     study_id: int
-    state: str = "running"          # running | done | failed
+    state: str = "running"          # running | done | failed | cancelled
+    cancel_requested: bool = False
     step: str = "Starting…"
     started: float = field(default_factory=time.time)
     finished: float | None = None
@@ -49,6 +55,22 @@ _active: dict[tuple[int, int], str] = {}
 _jobs_lock = threading.Lock()
 
 
+def _prune_jobs() -> None:
+    now = time.time()
+    for jid in [j.id for j in _jobs.values() if j.finished and now - j.finished > JOB_RETENTION_SECONDS]:
+        _jobs.pop(jid, None)
+    for key in [k for k, jid in _active.items() if jid not in _jobs]:
+        _active.pop(key, None)
+
+
+def cancel_job(job_id: str, user_id: int) -> Job | None:
+    j = get_job(job_id, user_id)
+    if j and j.state == "running":
+        j.cancel_requested = True
+        j.step = "Stopping…"
+    return j
+
+
 def get_job(job_id: str, user_id: int) -> Job | None:
     j = _jobs.get(job_id)
     return j if j and j.user_id == user_id else None
@@ -61,6 +83,7 @@ def active_job(user_id: int, study_id: int) -> Job | None:
 
 def start_search(user_id: int, study_id: int, study: Study, opts: dict) -> Job:
     with _jobs_lock:
+        _prune_jobs()
         cur = active_job(user_id, study_id)
         if cur and cur.state == "running":
             return cur
@@ -72,6 +95,8 @@ def start_search(user_id: int, study_id: int, study: Study, opts: dict) -> Job:
 
 
 def _process(job: Job, study_keys: set[int], raw: RawGame, matched_ids: list[int]) -> None:
+    if job.cancel_requested:
+        raise JobCancelled()
     job.stats["scanned"] += 1
     if not raw.pgn:  # already stored earlier (e.g. Masters game we fetched before)
         row = db.conn().execute("SELECT id FROM games WHERE source = ? AND source_id = ?", (raw.source, raw.source_id)).fetchone()
@@ -93,6 +118,8 @@ def _process(job: Job, study_keys: set[int], raw: RawGame, matched_ids: list[int
 
 def _run(job: Job, study: Study, opts: dict) -> None:
     def progress(msg: str):
+        if job.cancel_requested:
+            raise JobCancelled()
         job.step = msg
 
     study_keys = study.match_keys
@@ -160,6 +187,17 @@ def _run(job: Job, study: Study, opts: dict) -> None:
             )
         job.state = "done"
         job.step = "Finished"
+    except JobCancelled:
+        # Keep what was found before the stop: link those games and record coverage.
+        job.stats["linked"] = link_user(job.user_id, list(dict.fromkeys(matched)))
+        job.coverage.append({"source": "note", "text": "The search was stopped early; only part of the selected sources was scanned."})
+        with db.write() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO study_searches (user_id, study_id, searched_at, summary) VALUES (?, ?, datetime('now'), ?)",
+                (job.user_id, job.study_id, json.dumps({"coverage": job.coverage, "errors": job.errors, "stats": job.stats})),
+            )
+        job.state = "cancelled"
+        job.step = "Stopped"
     except Exception as e:  # unexpected — report instead of crashing the thread
         traceback.print_exc()
         job.errors.append(f"Search failed: {e}")
@@ -238,18 +276,51 @@ def _poll_once() -> None:
         for r in rows:
             rid = r["source_id"].split("/")[-2] if "/" in r["source_id"] else r["source_id"].split(":")[0]
             if rid not in ongoing_ids:
-                c.execute("UPDATE games SET status = 'completed', updated_at = datetime('now') WHERE id = ? AND result != '*'", (r["id"],))
+                # Round over: games with a result are completed; games left without one are "unfinished".
+                c.execute(
+                    "UPDATE games SET status = CASE WHEN result = '*' THEN 'unfinished' ELSE 'completed' END, updated_at = datetime('now') WHERE id = ?",
+                    (r["id"],),
+                )
         c.execute("UPDATE live_watches SET last_poll = ?", (time.time(),))
     _last_poll_global = time.time()
 
 
 def _poller() -> None:
+    last_cleanup = 0.0
     while True:
         try:
             _poll_once()
         except Exception:
             traceback.print_exc()
+        if time.time() - last_cleanup > 86400:
+            try:
+                cleanup_cache()
+                with _jobs_lock:
+                    _prune_jobs()
+            except Exception:
+                traceback.print_exc()
+            last_cleanup = time.time()
         time.sleep(LIVE_POLL_SECONDS)
+
+
+def purge(user_id: int, study_id: int | None) -> dict:
+    """Remove a deleted user's (or study's) Study Insights data."""
+    with db.write() as c:
+        if study_id is None:
+            n = sum(
+                c.execute(f"DELETE FROM {t} WHERE user_id = ?", (user_id,)).rowcount
+                for t in ("user_games", "live_watches", "live_hits", "study_searches")
+            )
+        else:
+            n = sum(
+                c.execute(f"DELETE FROM {t} WHERE user_id = ? AND study_id = ?", (user_id, study_id)).rowcount
+                for t in ("live_watches", "live_hits", "study_searches")
+            )
+    with _jobs_lock:
+        for j in _jobs.values():
+            if j.user_id == user_id and (study_id is None or j.study_id == study_id):
+                j.cancel_requested = True
+    return {"removed": n}
 
 
 def start_poller() -> None:

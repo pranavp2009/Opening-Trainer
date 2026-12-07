@@ -96,7 +96,10 @@ export default function InsightsPage() {
           if (j.state !== "running") {
             loadOverview();
             setRefreshKey((k) => k + 1);
-            toast(j.state === "done" ? `Search finished — ${plural(j.stats.matched, "matching game")}` : "Search failed", j.state === "done" ? "success" : "error");
+            toast(
+              j.state === "done" ? `Search finished — ${plural(j.stats.matched, "matching game")}` : j.state === "cancelled" ? "Search stopped" : "Search failed",
+              j.state === "failed" ? "error" : j.state === "cancelled" ? "info" : "success"
+            );
           }
         })
         .catch(() => {});
@@ -230,6 +233,27 @@ export default function InsightsPage() {
     });
   };
 
+  // Keep live monitoring alive while this page is open, whichever tab is showing.
+  useEffect(() => {
+    if (!study) return;
+    const t = setInterval(() => {
+      iapi
+        .live()
+        .then((s) => (s.watching ? iapi.live(true) : null))
+        .catch(() => {});
+    }, 5 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [study, iapi]);
+
+  const cancelSearch = async () => {
+    if (!job) return;
+    try {
+      setJob(await iapi.cancel(job.id));
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+
   const startSearch = async (opts: Record<string, unknown>) => {
     const j = await iapi.search(opts);
     setJob(j);
@@ -342,12 +366,13 @@ export default function InsightsPage() {
               <span className="text-xs text-mist-400">
                 {counts.byStatus.live ? <span className="text-red-200">{counts.byStatus.live} live · </span> : null}
                 {counts.byStatus.completed ?? 0} completed · {counts.byStatus.archived ?? 0} archived
+                {counts.byStatus.unfinished ? ` · ${counts.byStatus.unfinished} unfinished` : ""}
               </span>
             )}
           </div>
         </div>
         {overviewErr && <Alert title="Study Insights unavailable">{overviewErr}</Alert>}
-        {job && (job.state === "running" || Date.now() / 1000 - (job.finishedAt ?? 0) < 120) && <JobProgress job={job} />}
+        {job && (job.state === "running" || Date.now() / 1000 - (job.finishedAt ?? 0) < 120) && <JobProgress job={job} onCancel={cancelSearch} />}
         {overview && (
           <details className="text-xs text-mist-400">
             <summary className="cursor-pointer select-none">

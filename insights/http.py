@@ -24,6 +24,8 @@ _host_locks: dict[str, threading.Lock] = {}
 _host_last: dict[str, float] = {}
 _host_blocked_until: dict[str, float] = {}
 _guard = threading.Lock()
+_NOT_FOUND_MAX_AGE_SECONDS = 86400
+CACHE_RETENTION_DAYS = 30
 _client = httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": USER_AGENT}, follow_redirects=True)
 
 
@@ -48,8 +50,13 @@ def get(url: str, *, accept: str = "application/json", ttl: float | None = None,
     """
     if ttl is not None:
         row = db.conn().execute("SELECT status, body, fetched_at FROM http_cache WHERE url = ?", (url,)).fetchone()
-        if row and (ttl == 0 or time.time() - row["fetched_at"] < ttl):
-            return row["status"], row["body"]
+        if row:
+            age = time.time() - row["fetched_at"]
+            # A "not found" can be temporary (e.g. a game not exported yet), so it
+            # never stays cached for more than a day, even where ttl=0 means "forever".
+            limit = ttl if row["status"] != 404 else min(ttl or _NOT_FOUND_MAX_AGE_SECONDS, _NOT_FOUND_MAX_AGE_SECONDS)
+            if limit == 0 or age < limit:
+                return row["status"], row["body"]
 
     host = urlparse(url).hostname or ""
     headers = {"Accept": accept}
@@ -105,11 +112,14 @@ def stream_lines(url: str, *, accept: str, max_lines: int | None = None):
     headers = {"Accept": accept}
     if LICHESS_TOKEN and host == "lichess.org":
         headers["Authorization"] = f"Bearer {LICHESS_TOKEN}"
-    lock = _lock_for(host)
+    # Long downloads use their own lock so they don't hold up quick calls to the
+    # same host (engine evaluations, live broadcast polling) for minutes.
+    lock = _lock_for(host + ":stream")
     with lock:
-        wait = _host_last.get(host, 0) + MIN_INTERVAL.get(host, 0.3) - time.time()
+        wait = max(_host_blocked_until.get(host, 0), _host_last.get(host, 0) + MIN_INTERVAL.get(host, 0.3)) - time.time()
         if wait > 0:
-            time.sleep(wait)
+            time.sleep(min(wait, 90))
+        _host_last[host] = time.time()
         try:
             with _client.stream("GET", url, headers=headers, timeout=httpx.Timeout(120.0, connect=10.0)) as r:
                 if r.status_code == 404:
@@ -129,3 +139,10 @@ def stream_lines(url: str, *, accept: str, max_lines: int | None = None):
             raise FetchError(f"Couldn't reach {host}: {e.__class__.__name__}")
         finally:
             _host_last[host] = time.time()
+
+
+def cleanup_cache() -> int:
+    """Drop cached responses older than CACHE_RETENTION_DAYS (they are re-fetched when needed)."""
+    with db.write() as c:
+        cur = c.execute("DELETE FROM http_cache WHERE fetched_at < ?", (time.time() - CACHE_RETENTION_DAYS * 86400,))
+        return cur.rowcount

@@ -5,6 +5,7 @@ import hashlib
 import io
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import chess
 import chess.pgn
@@ -60,6 +61,11 @@ class Study:
     positions: dict[int, StudyPosition]
     lines: list[StudyLine]
     errors: list[str]
+
+    @cached_property
+    def fingerprint(self) -> str:
+        """Stable id for the study's set of positions (used in cache keys)."""
+        return hashlib.sha1(",".join(map(str, sorted(self.positions))).encode()).hexdigest()[:16]
 
     @property
     def match_keys(self) -> set[int]:

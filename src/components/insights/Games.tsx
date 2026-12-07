@@ -11,6 +11,7 @@ export function StatusBadge({ status }: { status: GameStatus }) {
     live: "border-bad/40 bg-bad-soft text-red-200",
     completed: "border-good/30 bg-good-soft text-good-bright",
     archived: "border-white/10 bg-white/[0.04] text-mist-300",
+    unfinished: "border-gold/30 bg-gold-soft text-gold",
   };
   return (
     <span className={cx("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider", map[status])}>
@@ -108,7 +109,7 @@ export function GamesPanel({
             </button>
           ))}
         </div>
-        {(["live", "completed", "archived"] as GameStatus[]).map((s) => (
+        {(["live", "completed", "archived", "unfinished"] as GameStatus[]).map((s) => (
           <button
             key={s}
             onClick={() => toggleStatus(s)}
@@ -135,7 +136,9 @@ export function GamesPanel({
                   <StatusBadge status={g.status} />
                   <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-mist-300">{sourceLabel(g.source)}</span>
                   <span className="min-w-0 truncate">{players(g)}</span>
-                  <span className={cx("ml-auto font-mono text-sm", g.result === "*" ? "text-bad" : "text-mist-100")}>{g.result === "*" ? "in progress" : g.result.replace("1/2", "½")}</span>
+                  <span className={cx("ml-auto font-mono text-sm", g.result === "*" ? (g.status === "live" ? "text-bad" : "text-gold") : "text-mist-100")}>
+                    {g.result === "*" ? (g.status === "live" ? "in progress" : "no result") : g.result.replace("1/2", "½")}
+                  </span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-mist-400">
                   {g.event && <span className="truncate">{g.event}</span>}
@@ -245,7 +248,7 @@ export function GameViewer({ studyId, game, onClose, orientation }: { studyId: n
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={full.status} />
               <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-mist-300">{sourceLabel(full.source)}</span>
-              <span className="font-mono text-mist-100">{full.result === "*" ? "in progress" : full.result}</span>
+              <span className="font-mono text-mist-100">{full.result === "*" ? (full.status === "live" ? "in progress" : "no result recorded") : full.result}</span>
             </div>
             <p className="text-mist-200">{players(full)}</p>
             <p className="text-xs text-mist-400">
@@ -380,15 +383,22 @@ export function SearchModal({ open, onClose, onStart }: { open: boolean; onClose
   );
 }
 
-export function JobProgress({ job }: { job: Job }) {
+export function JobProgress({ job, onCancel }: { job: Job; onCancel?: () => void }) {
   return (
     <div className={cx("rounded-xl border p-4 text-sm", job.state === "failed" ? "border-bad/30 bg-bad-soft/40" : job.state === "done" ? "border-good/30 bg-good-soft/40" : "border-white/10 bg-ink-900/60")}>
       <div className="flex items-center gap-2">
         {job.state === "running" ? <Spinner className="h-4 w-4 text-good" /> : <Icon name={job.state === "done" ? "check" : "alert"} className={cx("h-4 w-4 shrink-0", job.state === "done" ? "text-good-bright" : "text-bad")} />}
-        <span className="font-medium text-mist-100">{job.state === "running" ? job.step : job.state === "done" ? "Search finished" : "Search failed"}</span>
+        <span className="font-medium text-mist-100">
+          {job.state === "running" ? job.step : job.state === "done" ? "Search finished" : job.state === "cancelled" ? "Search stopped — games found so far were kept" : "Search failed"}
+        </span>
         <span className="ml-auto text-xs text-mist-400">
           {job.stats.scanned} scanned · {job.stats.matched} matched{job.state !== "running" ? ` · ${job.stats.linked} new` : ""}
         </span>
+        {job.state === "running" && onCancel && (
+          <Button size="sm" variant="subtle" icon="x" onClick={onCancel} disabled={job.step === "Stopping…"}>
+            Stop
+          </Button>
+        )}
       </div>
       {job.errors.length > 0 && (
         <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-amber-100">
@@ -424,12 +434,6 @@ export function LivePanel({ studyId, sources, onOpen }: { studyId: number; sourc
     return () => clearInterval(t);
   }, [api]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keep the watch alive while this panel is open.
-  useEffect(() => {
-    if (!state?.watching) return;
-    const t = setInterval(() => api.live(true).catch(() => {}), 5 * 60 * 1000);
-    return () => clearInterval(t);
-  }, [state?.watching, api]);
 
   const games = (state?.games ?? []).filter((g) => sources.includes(g.source));
 
@@ -439,7 +443,7 @@ export function LivePanel({ studyId, sources, onOpen }: { studyId: number; sourc
         <div className="min-w-0 flex-1">
           <p className="font-medium text-mist-100">Monitor live tournament broadcasts</p>
           <p className="text-xs text-mist-400">
-            Checks ongoing Lichess broadcasts every {state?.pollSeconds ?? 60}s while this page is open and adds games that reach your study. Live games are never counted in the statistics until they finish.
+            Checks ongoing Lichess broadcasts every {state?.pollSeconds ?? 60}s while Study Insights is open (on any tab, and for up to 15 minutes after you leave) and adds games that reach your study. Live games are never counted in the statistics until they finish.
           </p>
         </div>
         <Button

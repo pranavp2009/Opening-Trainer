@@ -6,7 +6,7 @@ import { cx, plural } from "../lib/util";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
-async function readFileText(file: File): Promise<string> {
+export async function readFileText(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
   let text = new TextDecoder("utf-8").decode(buf);
   // Many older PGN files are Latin-1/Windows-1252 encoded.

@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import os
 import threading
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 
 import chess
 import chess.engine
@@ -25,8 +25,28 @@ RATING_BANDS = [("< 1800", 0, 1799), ("1800–2199", 1800, 2199), ("2200–2499"
 MIN_SAMPLE_SUCCESS = 5   # minimum games before a move can be called "most successful"
 MIN_PLAN_GAMES = 8       # minimum games before we describe plans
 
-_plan_cache: dict[tuple, dict] = {}
-_engine_cache: dict[str, dict] = {}
+class LRU(OrderedDict):
+    """Small bounded cache so long-running services don't grow without limit."""
+
+    def __init__(self, maxsize: int):
+        super().__init__()
+        self.maxsize = maxsize
+
+    def get_item(self, key):
+        if key in self:
+            self.move_to_end(key)
+            return self[key]
+        return None
+
+    def put(self, key, value):
+        self[key] = value
+        self.move_to_end(key)
+        while len(self) > self.maxsize:
+            self.popitem(last=False)
+
+
+_plan_cache = LRU(300)
+_engine_cache = LRU(2000)
 _cache_lock = threading.Lock()
 
 
@@ -89,7 +109,9 @@ def position_stats(user_id: int, study: Study, fen: str, sources: list[str]) -> 
     turn = board.turn
     sp = study.positions.get(key)
     repertoire = sp.repertoire if sp else []
-    rows = games_at(user_id, key, sources)
+    # Only games relevant to THIS study (not games collected for the user's other studies).
+    relevant = set(study_game_ids(user_id, study, sources))
+    rows = [r for r in games_at(user_id, key, sources) if r["id"] in relevant]
     completed = [r for r in rows if r["status"] != "live"]
     live = [r for r in rows if r["status"] == "live"]
 
@@ -164,11 +186,11 @@ def position_stats(user_id: int, study: Study, fen: str, sources: list[str]) -> 
         "minSampleSuccess": MIN_SAMPLE_SUCCESS,
         "ratingBands": bands,
         "deviation": {"games": deviating, "pct": round(100 * deviating / with_next, 1) if with_next and repertoire else None},
-        "sequences": sequences(user_id, key, sources),
+        "sequences": sequences(user_id, key, sources, relevant),
     }
 
 
-def sequences(user_id: int, key: int, sources: list[str], length: int = 4) -> list[dict]:
+def sequences(user_id: int, key: int, sources: list[str], relevant: set[int] | None = None, length: int = 4) -> list[dict]:
     """Most common move sequences (next `length` plies) among completed games from this position."""
     clause, params = _src_clause(sources)
     rows = db.conn().execute(
@@ -184,6 +206,8 @@ def sequences(user_id: int, key: int, sources: list[str], length: int = 4) -> li
     ).fetchall()
     seqs: dict[int, list[str]] = defaultdict(list)
     for r in rows:
+        if relevant is not None and r["game_id"] not in relevant:
+            continue
         if r["next_san"]:
             seqs[r["game_id"]].append(r["next_san"])
     full = [tuple(s) for s in seqs.values() if len(s) == length]
@@ -232,7 +256,7 @@ def deviation_hotspots(user_id: int, study: Study, sources: list[str], limit: in
 
 def study_game_ids(user_id: int, study: Study, sources: list[str], key: int | None = None, statuses: list[str] | None = None) -> list[int]:
     clause, params = _src_clause(sources)
-    st = [s for s in (statuses or []) if s in ("live", "completed", "archived")]
+    st = [s for s in (statuses or []) if s in ("live", "completed", "archived", "unfinished")]
     st_clause = f" AND g.status IN ({','.join('?' * len(st))})" if st else ""
     c = db.conn()
     keys = [key] if key is not None else list(study.match_keys)
@@ -312,9 +336,11 @@ def game_row(r, study: Study | None) -> dict:
 
 def engine_eval(fen: str) -> dict:
     """Engine analysis: local Stockfish if configured (STOCKFISH_PATH), else Lichess cloud eval."""
+    cache_key = " ".join(fen.split(" ")[:4])  # move counters don't change the evaluation
     with _cache_lock:
-        if fen in _engine_cache:
-            return _engine_cache[fen]
+        hit = _engine_cache.get_item(cache_key)
+        if hit is not None:
+            return hit
     board = chess.Board(fen)
     result: dict = {"available": False, "source": None, "lines": []}
     sf = os.environ.get("STOCKFISH_PATH", "").strip()
@@ -341,7 +367,7 @@ def engine_eval(fen: str) -> dict:
         elif "error" not in result:
             result = {"available": False, "source": None, "lines": [], "error": "No engine evaluation is available for this position. Lichess only stores cloud evaluations for commonly analysed positions; set STOCKFISH_PATH to use a local engine."}
     with _cache_lock:
-        _engine_cache[fen] = result
+        _engine_cache.put(cache_key, result)
     return result
 
 
@@ -412,10 +438,11 @@ PLAN_PLIES = 24  # look 12 moves ahead
 def plans(user_id: int, study: Study, fen: str, sources: list[str]) -> dict:
     board0 = chess.Board(fen)
     key = pos_key(board0)
-    cache_key = (user_id, key, tuple(sorted(sources)), collection_version(user_id))
+    cache_key = (user_id, study.fingerprint, key, tuple(sorted(sources)), collection_version(user_id))
     with _cache_lock:
-        if cache_key in _plan_cache:
-            return _plan_cache[cache_key]
+        hit = _plan_cache.get_item(cache_key)
+        if hit is not None:
+            return hit
 
     clause, params = _src_clause(sources)
     rows = db.conn().execute(
@@ -425,11 +452,13 @@ def plans(user_id: int, study: Study, fen: str, sources: list[str]) -> dict:
             WHERE gp.pos_key = ? AND {clause} GROUP BY g.id ORDER BY g.id DESC LIMIT 400""",
         [user_id, key, *params],
     ).fetchall()
+    relevant = set(study_game_ids(user_id, study, sources))
+    rows = [r for r in rows if r["id"] in relevant]
     n = len(rows)
     if n < MIN_PLAN_GAMES:
         res = {"games": n, "enough": False, "minGames": MIN_PLAN_GAMES, "sections": []}
         with _cache_lock:
-            _plan_cache[cache_key] = res
+            _plan_cache.put(cache_key, res)
         return res
 
     top_move = Counter(r["next_san"] for r in rows if r["next_san"]).most_common(1)
@@ -444,7 +473,7 @@ def plans(user_id: int, study: Study, fen: str, sources: list[str]) -> dict:
     if n < MIN_PLAN_GAMES:
         res = {"games": n, "enough": False, "minGames": MIN_PLAN_GAMES, "sections": []}
         with _cache_lock:
-            _plan_cache[cache_key] = res
+            _plan_cache.put(cache_key, res)
         return res
 
     sections = []
@@ -468,7 +497,7 @@ def plans(user_id: int, study: Study, fen: str, sources: list[str]) -> dict:
 
     res = {"games": n, "enough": True, "minGames": MIN_PLAN_GAMES, "sections": [s for s in sections if s["items"]]}
     with _cache_lock:
-        _plan_cache[cache_key] = res
+        _plan_cache.put(cache_key, res)
     return res
 
 

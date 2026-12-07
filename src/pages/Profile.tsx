@@ -5,12 +5,16 @@ import { useAuth } from "../lib/auth";
 import { PageHeader } from "../components/Layout";
 import { Alert, Button, Card, ColorBadge, EmptyState, Field, FullPageSpinner, Input, Modal, ProgressBar, Stat, useToast } from "../components/ui";
 import { BOARD_THEMES, cx, formatDate, getPref, plural, setPref, timeAgo, type BoardTheme } from "../lib/util";
+import { RecoveryCodeModal } from "../components/RecoveryCode";
+
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 interface Stats {
   totals: { studies: number; lines: number; completedLines: number; perfectLines: number; mistakes: number; movesPracticed: number; attempts: number; sessions: number };
   studies: StudySummary[];
   recentSessions: { id: number; studyId: number; studyName: string; mode: string; startedAt: string; endedAt: string; linesCompleted: number; mistakes: number; moves: number }[];
   daily: { day: string; moves: number; lines: number; mistakes: number }[];
+  quiz: { sessions: number; accuracy: number | null };
 }
 
 export default function Profile() {
@@ -23,17 +27,21 @@ export default function Profile() {
   const [savingName, setSavingName] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
+  const [recOpen, setRecOpen] = useState(false);
   const [theme, setTheme] = useState<BoardTheme>(() => getPref("boardTheme", "slate"));
 
   useEffect(() => {
-    api.get<Stats>("/api/me/stats").then(setStats).catch((e) => setErr(e.message));
+    // Send the browser's UTC offset so daily activity uses local days.
+    api.get<Stats>(`/api/me/stats?tz=${-new Date().getTimezoneOffset()}`).then(setStats).catch((e) => setErr(e.message));
   }, []);
 
   const days = useMemo(() => {
     const out: { day: string; moves: number; lines: number; mistakes: number }[] = [];
     const byDay = new Map((stats?.daily ?? []).map((d) => [d.day, d]));
     for (let i = 29; i >= 0; i--) {
-      const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+      const dt = new Date();
+      dt.setDate(dt.getDate() - i);
+      const d = localDay(dt);
       out.push(byDay.get(d) ?? { day: d, moves: 0, lines: 0, mistakes: 0 });
     }
     return out;
@@ -73,6 +81,11 @@ export default function Profile() {
             <Stat label="Moves practiced" value={t.movesPracticed.toLocaleString()} sub={plural(t.sessions, "session")} />
             <Stat label="Accuracy" value={accuracy === null ? "—" : `${accuracy}%`} sub={plural(t.mistakes, "mistake")} tone={accuracy !== null && accuracy >= 90 ? "good" : undefined} />
           </div>
+          {stats.quiz.sessions > 0 && (
+            <p className="-mt-3 text-sm text-mist-300">
+              Random Position Training: {plural(stats.quiz.sessions, "session")}, {stats.quiz.accuracy}% of positions found on the first try.
+            </p>
+          )}
 
           <Card className="p-5">
             <div className="mb-4 flex items-baseline justify-between">
@@ -214,6 +227,9 @@ export default function Profile() {
             <Button variant="subtle" className="w-full" onClick={() => setPwOpen(true)}>
               Change password
             </Button>
+            <Button variant="subtle" className="w-full" onClick={() => setRecOpen(true)}>
+              New recovery code
+            </Button>
             <Button
               variant="subtle"
               className="w-full"
@@ -233,6 +249,7 @@ export default function Profile() {
       </div>
       <PasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
       <DeleteAccountModal open={delOpen} onClose={() => setDelOpen(false)} />
+      <NewRecoveryCodeModal open={recOpen} onClose={() => setRecOpen(false)} />
     </div>
   );
 }
@@ -341,6 +358,64 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
     >
       <div className="space-y-4 text-sm text-mist-200">
         <p>This permanently deletes your account, all studies and all training progress. This can't be undone.</p>
+        {err && <Alert>{err}</Alert>}
+        <Field label="Confirm with your password">
+          <Input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function NewRecoveryCodeModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setPw("");
+      setErr("");
+      setCode(null);
+      setCopied(false);
+    }
+  }, [open]);
+  if (code) return <RecoveryCodeModal code={open ? code : null} onClose={onClose} copied={copied} setCopied={setCopied} />;
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="New recovery code"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={!pw}
+            onClick={async () => {
+              setBusy(true);
+              setErr("");
+              try {
+                const r = await api.post<{ recoveryCode: string }>("/api/me/recovery-code", { password: pw });
+                setCode(r.recoveryCode);
+              } catch (e) {
+                setErr((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Create new code
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4 text-sm text-mist-200">
+        <p>Your recovery code lets you reset a forgotten password. Creating a new one makes the old code stop working.</p>
         {err && <Alert>{err}</Alert>}
         <Field label="Confirm with your password">
           <Input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />

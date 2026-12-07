@@ -9,6 +9,7 @@ import os
 import secrets
 import threading
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 
 import chess
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -31,13 +32,16 @@ def _shared_key() -> str:
 
 
 SHARED_KEY = _shared_key()
-app = FastAPI(title="Repertory Study Insights", docs_url=None, redoc_url=None, openapi_url=None)
 
 
-@app.on_event("startup")
-def _startup():
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     db.init()
     jobs.start_poller()
+    yield
+
+
+app = FastAPI(title="Repertory Study Insights", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
 def auth(x_insights_key: str = Header(default="")):
@@ -106,6 +110,11 @@ class JobReq(BaseModel):
 
 class LiveReq(Base):
     enable: bool | None = None
+
+
+class PurgeReq(BaseModel):
+    user_id: int
+    study_id: int | None = None
 
 
 def _board(fen: str) -> chess.Board:
@@ -232,6 +241,19 @@ def job(req: JobReq):
     if not j:
         raise HTTPException(404, "Search not found.")
     return j.public()
+
+
+@app.post("/cancel", dependencies=[Depends(auth)])
+def cancel(req: JobReq):
+    j = jobs.cancel_job(req.job_id, req.user_id)
+    if not j:
+        raise HTTPException(404, "Search not found.")
+    return j.public()
+
+
+@app.post("/purge", dependencies=[Depends(auth)])
+def purge(req: PurgeReq):
+    return jobs.purge(req.user_id, req.study_id)
 
 
 @app.post("/live", dependencies=[Depends(auth)])

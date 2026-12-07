@@ -1,7 +1,7 @@
 import { api } from "./api";
 
 export type SourceId = "masters" | "broadcast" | "chesscom" | "lichess";
-export type GameStatus = "live" | "completed" | "archived";
+export type GameStatus = "live" | "completed" | "archived" | "unfinished";
 
 export const SOURCES: { id: SourceId; label: string; short: string; description: string }[] = [
   { id: "masters", label: "Lichess Masters", short: "Masters", description: "Over-the-board tournament games, players rated 2200+" },
@@ -54,7 +54,7 @@ export interface Coverage {
 
 export interface Job {
   id: string;
-  state: "running" | "done" | "failed";
+  state: "running" | "done" | "failed" | "cancelled";
   step: string;
   startedAt: number;
   finishedAt: number | null;
@@ -155,6 +155,7 @@ export function insightsApi(studyId: number | string) {
     game: (gameId: number) => call<GameInfo>("game", { game_id: gameId }),
     search: (opts: Record<string, unknown>) => call<Job>("search", opts),
     job: (jobId: string) => call<Job>("job", { job_id: jobId }),
+    cancel: (jobId: string) => call<Job>("cancel", { job_id: jobId }),
     live: (enable?: boolean) => call<LiveState>("live", enable === undefined ? {} : { enable }),
   };
 }
